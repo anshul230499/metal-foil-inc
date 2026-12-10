@@ -24,15 +24,12 @@ const REQUIRED = ['company', 'name', 'email', 'grade', 'thickness', 'width', 'le
 const EMAIL = /^[^\s@\r\n]+@[^\s@\r\n]+\.[^\s@\r\n]+$/;
 const emailName = (value) => (typeof value === 'string' && EMAIL.test(value) && value.length <= 254);
 
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  });
+function json(res, data, status = 200) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.end(JSON.stringify(data));
 }
 
 function clean(value, limit, multiline = false) {
@@ -41,47 +38,60 @@ function clean(value, limit, multiline = false) {
   return (multiline ? content : content.replace(/[\n\t]+/g, ' ')).slice(0, limit);
 }
 
-export default async function handler(request) {
-  if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
+export default async function handler(request, response) {
+  if (request.method !== 'POST') return json(response, { error: 'Method not allowed.' }, 405);
 
-  const incomingOrigin = request.headers.get('origin');
+  const incomingOrigin = request.headers?.origin;
   if (incomingOrigin) {
     try {
       // Deny form submissions from unrelated browser origins. This is only a
       // partial abuse defense; it is not an authentication mechanism.
-      if (new URL(incomingOrigin).host !== new URL(request.url).host) {
-        return json({ error: 'Invalid request origin.' }, 403);
+      if (new URL(incomingOrigin).host !== String(request.headers?.host || '')) {
+        return json(response, { error: 'Invalid request origin.' }, 403);
       }
     } catch {
-      return json({ error: 'Invalid request origin.' }, 403);
+      return json(response, { error: 'Invalid request origin.' }, 403);
     }
   }
 
-  const contentType = request.headers.get('content-type') || '';
+  const contentType = request.headers?.['content-type'] || '';
   if (!contentType.toLowerCase().startsWith('application/json')) {
-    return json({ error: 'Invalid request format.' }, 415);
+    return json(response, { error: 'Invalid request format.' }, 415);
   }
-  const contentLength = Number(request.headers.get('content-length'));
+  const contentLength = Number(request.headers?.['content-length']);
   if (Number.isFinite(contentLength) && contentLength > 12_000) {
-    return json({ error: 'Request too large.' }, 413);
+    return json(response, { error: 'Request too large.' }, 413);
   }
 
   let payload;
   try {
-    payload = await request.json();
+    payload = request.body;
+    if (payload === undefined) {
+      const chunks = [];
+      let bytes = 0;
+      for await (const chunk of request) {
+        const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        bytes += part.length;
+        if (bytes > 12_000) throw new Error('Request too large');
+        chunks.push(part);
+      }
+      payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } else if (typeof payload === 'string' || Buffer.isBuffer(payload)) {
+      payload = JSON.parse(String(payload));
+    }
   } catch {
-    return json({ error: 'Invalid form data.' }, 400);
+    return json(response, { error: 'Invalid form data.' }, 400);
   }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    return json({ error: 'Invalid form data.' }, 400);
+    return json(response, { error: 'Invalid form data.' }, 400);
   }
   if (JSON.stringify(payload).length > 12_000) {
-    return json({ error: 'Request too large.' }, 413);
+    return json(response, { error: 'Request too large.' }, 413);
   }
 
   // Invisible website field: normal buyers leave it blank, simple bots fill it.
   // Return an uninformative success so a bot receives no hint of detection.
-  if (payload.website) return json({ ok: true });
+  if (payload.website) return json(response, { ok: true });
 
   const details = Object.fromEntries(
     Object.entries(FIELD_LIMITS).map(([key, limit]) => [
@@ -89,14 +99,14 @@ export default async function handler(request) {
     ]),
   );
   if (REQUIRED.some((key) => !details[key]) || !emailName(details.email)) {
-    return json({ error: 'Please complete the required fields and enter a valid email address.' }, 400);
+    return json(response, { error: 'Please complete the required fields and enter a valid email address.' }, 400);
   }
 
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.RFQ_FROM_EMAIL;
   const to = process.env.RFQ_TO_EMAIL || 'sales@metalfoil.us';
   if (!apiKey || !from || !emailName(from) || !emailName(to)) {
-    return json({ error: 'RFQ email is not configured yet. Please contact our sales team directly.' }, 503);
+    return json(response, { error: 'RFQ email is not configured yet. Please contact our sales team directly.' }, 503);
   }
 
   const subject = `RFQ - ASTM ${details.grade} - ${details.thickness} x ${details.width} - ${details.company}`.slice(0, 180);
@@ -143,13 +153,13 @@ export default async function handler(request) {
     if (!upstream.ok) {
       // Don't expose email provider diagnostics or secrets to the browser.
       console.error('RFQ email API returned', upstream.status);
-      return json({ error: 'Your RFQ could not be sent. Please try again or contact our sales team directly.' }, 502);
+      return json(response, { error: 'Your RFQ could not be sent. Please try again or contact our sales team directly.' }, 502);
     }
     // Resend's 200 OK means the service accepted the message; it does not
     // guarantee delivery to the destination inbox.
-    return json({ ok: true, message: 'Your RFQ has been submitted to our sales team.' });
+    return json(response, { ok: true, message: 'Your RFQ has been submitted to our sales team.' });
   } catch (error) {
     console.error('RFQ email send failed', error instanceof Error ? error.name : 'unknown');
-    return json({ error: 'Your RFQ could not be sent. Please try again or contact our sales team directly.' }, 502);
+    return json(response, { error: 'Your RFQ could not be sent. Please try again or contact our sales team directly.' }, 502);
   }
 }
