@@ -55,43 +55,51 @@ if (ambientGlow && window.matchMedia('(pointer:fine)').matches && !window.matchM
 // Hero motion is CSS-only for a stable, crisp first impression.
 
 const rfqForm = document.querySelector('#rfqForm');
-rfqForm?.addEventListener('submit', (event) => {
+rfqForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!rfqForm.reportValidity()) return;
 
+  const button = rfqForm.querySelector('button[type="submit"]');
+  const feedback = document.getElementById('rfqFeedback');
+  const originalContent = button?.innerHTML;
   const form = new FormData(rfqForm);
-  const get = (key) => String(form.get(key) || '').trim();
+  const fields = ['company', 'name', 'email', 'phone', 'grade', 'thickness', 'width', 'length', 'quantity', 'origin', 'requirements', 'website'];
+  const details = Object.fromEntries(fields.map(key => [key, String(form.get(key) || '').trim()]));
+  const setStatus = (message, state) => {
+    if (feedback) {
+      feedback.textContent = message;
+      feedback.dataset.state = state;
+      feedback.setAttribute('role', state === 'error' ? 'alert' : 'status');
+    }
+  };
 
-  const subject = `RFQ - ASTM ${get('grade')} - ${get('thickness')} x ${get('width')} - ${get('company')}`;
-  const materialLines = [
-    `ASTM Grade: ${get('grade')}`,
-    `Thickness: ${get('thickness')}`,
-    `Width: ${get('width')}`,
-    `Length: ${get('length')}`,
-    `Quantity: ${get('quantity')}`,
-    `Origin / Compliance Preference: ${get('origin') || 'No Preference'}`
-  ];
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Sending RFQ…';
+  }
+  setStatus('Submitting your request…', 'pending');
 
-
-  const body = [
-    'Metal Foil Inc. - Request for Quotation',
-    '',
-    `Company: ${get('company')}`,
-    `Contact: ${get('name')}`,
-    `Email: ${get('email')}`,
-    `Phone: ${get('phone') || 'Not provided'}`,
-    '',
-    'Material Requirements',
-    ...materialLines,
-    '',
-    'End Use / Special Requirements:',
-    get('requirements') || 'Not specified',
-    '',
-    'Please provide pricing, availability and estimated lead time.'
-  ].join('\n');
-
-  const mailto = `mailto:sales@metalfoil.us?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-  window.location.href = mailto;
+  try {
+    const response = await fetch('/api/rfq', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(details),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.ok) {
+      throw new Error(result.error || 'Your RFQ could not be sent. Please try again, or contact sales@metalfoil.us.');
+    }
+    setStatus('RFQ submitted successfully. Our sales team will review your request.', 'success');
+    rfqForm.reset();
+  } catch (error) {
+    setStatus(error instanceof Error ? error.message : 'Unable to submit your RFQ. Please try again.', 'error');
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.innerHTML = originalContent;
+    }
+  }
 });
 
 // Reveal choreography across the page. Elements are selected automatically so new sections inherit motion.

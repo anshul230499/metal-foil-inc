@@ -3726,3 +3726,13 @@ body.v34-porcelain .industries-section .industry-face-back .industry-description
 body.v34-porcelain .industries-section .industry-face-back .industry-back-footer {
   font-weight:400!important;
 }
+
+/* v68: direct-send RFQ status and invisible anti-spam honeypot. */
+body.v34-porcelain .rfq-honeypot {
+  position:absolute!important;left:-10000px!important;width:1px!important;
+  height:1px!important;overflow:hidden!important;opacity:0!important;pointer-events:none!important;
+}
+body.v34-porcelain .rfq-feedback[data-state="success"]{color:#1f7654!important;font-weight:500;}
+body.v34-porcelain .rfq-feedback[data-state="error"]{color:#b43b2f!important;font-weight:500;}
+body.v34-porcelain .rfq-feedback[data-state="pending"]{color:#265b80!important;font-weight:500;}
+body.v34-porcelain .rfq-form button[type="submit"]:disabled{opacity:.65;cursor:progress;transform:none!important;}
